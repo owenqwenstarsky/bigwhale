@@ -17,6 +17,12 @@ describe("tools", () => {
     const r1 = await read.execute({ path: p });
     expect(r1.output).toBe("hello world");
 
+    // Explicit zero values must not be treated as omitted options.
+    const empty = await read.execute({ path: p, limit: 0 });
+    expect(empty.output).toBe("");
+    const fromSecond = await read.execute({ path: p, offset: 2 });
+    expect(fromSecond.output).toBe("");
+
     const e1 = await edit.execute({ path: p, find: "world", replace: "whale" });
     expect(e1.ok).toBe(true);
     const r2 = await read.execute({ path: p });

@@ -30,9 +30,11 @@ export function makeReadTool(): ToolSpec {
       try {
         const raw = readFileSync(path, "utf-8");
         const lines = raw.split("\n");
-        const start = offset ? Math.max(0, offset - 1) : 0;
-        const end = limit ? start + limit : undefined;
-        const slice = end !== undefined ? lines.slice(start, end).join("\n") : lines.slice(start).join("\n");
+        // Treat 0 as an explicit value (it means no lines), while keeping the
+        // public offset 1-based. Negative values are clamped to safe bounds.
+        const start = offset === undefined ? 0 : Math.max(0, Math.floor(offset) - 1);
+        const end = limit === undefined ? undefined : start + Math.max(0, Math.floor(limit));
+        const slice = end === undefined ? lines.slice(start).join("\n") : lines.slice(start, end).join("\n");
         const { text, truncated } = truncate(slice);
         return { ok: true, output: text, truncated };
       } catch (e) {

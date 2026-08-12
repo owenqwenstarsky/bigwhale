@@ -29,6 +29,7 @@ export async function runInteractive(opts: InteractiveOpts) {
   const cfg = loadConfig();
   const modelInput = opts.model ?? cfg.model;
   const { full: model } = resolveModel(modelInput, cfg.provider);
+  let activeModel = model;
   const baseUrl = opts.baseUrl ?? cfg.baseUrl;
   const reasoningEffort = effectiveReasoningEffort(cfg, opts.reasoningEffort);
   const apiKey = getApiKey({ apiKey: opts.apiKey, provider: cfg.provider });
@@ -116,7 +117,7 @@ export async function runInteractive(opts: InteractiveOpts) {
         if (typeof opts.thinking === "boolean") extra.thinking_mode = opts.thinking;
       }
 
-      const stream = provider.chatStream({ model, messages, tools, stream: true, ...extra }, { apiKey: apiKey!, baseUrl });
+      const stream = provider.chatStream({ model: activeModel, messages, tools, stream: true, ...extra }, { apiKey: apiKey!, baseUrl });
 
       for await (const chunk of stream) {
         if (chunk.type === "reasoning") {
@@ -215,12 +216,8 @@ export async function runInteractive(opts: InteractiveOpts) {
         renderer.info(`Switching model to ${m} for this session (persist with whale config set model ${m})`);
         // patch model for remaining turns — we mutate the outer variable via closure trick
         // simplest: push a system note and update local model
-        const newModel = resolveModel(m).full;
-        // update model in place for next turn
-        (provider as unknown as Record<string, unknown>)._modelOverride = newModel; // not used; we capture via variable reassignment below
-        // workaround: reassign via eval not allowed, so we just inform and keep using original
-        // better: we handle by updating a mutable object
-        renderer.info(`Note: model switch in-session coming soon — for now restart with --model ${m}`);
+        activeModel = resolveModel(m, cfg.provider).full;
+        renderer.info(`Using ${activeModel} for the next turn.`);
       }
       continue;
     }

@@ -15,6 +15,12 @@ export interface SessionMeta {
 function sessionsDir(): string {
   return join(homedir(), ".big-whale", "sessions");
 }
+function isValidSessionId(id: string): boolean {
+  // IDs are generated locally; reject path separators and arbitrary names when
+  // accepting --resume/session commands so they cannot escape ~/.big-whale.
+  return /^\d{8}-\d{6}-[a-z0-9]{5}$/.test(id);
+}
+
 function sessionDir(id: string): string {
   return join(sessionsDir(), id);
 }
@@ -48,6 +54,7 @@ export function createSession(provider: string, model: string): string {
 }
 
 export function appendMessage(sessionId: string, msg: ChatMessage & { _ts?: string }) {
+  if (!isValidSessionId(sessionId)) throw new Error("Invalid session id");
   const line = JSON.stringify({ ...msg, _ts: new Date().toISOString() });
   const f = sessionFile(sessionId);
   // append
@@ -63,14 +70,22 @@ export function appendMessage(sessionId: string, msg: ChatMessage & { _ts?: stri
 }
 
 export function loadSession(sessionId: string): ChatMessage[] {
+  if (!isValidSessionId(sessionId)) return [];
   const f = sessionFile(sessionId);
   if (!existsSync(f)) return [];
   const lines = readFileSync(f, "utf-8").split("\n").filter(Boolean);
-  return lines.map((l) => {
-    const obj = JSON.parse(l) as ChatMessage & { _ts?: string };
-    delete (obj as unknown as Record<string, unknown>)._ts;
-    return obj as ChatMessage;
-  });
+  const messages: ChatMessage[] = [];
+  for (const line of lines) {
+    try {
+      const obj = JSON.parse(line) as ChatMessage & { _ts?: string };
+      delete (obj as unknown as Record<string, unknown>)._ts;
+      messages.push(obj as ChatMessage);
+    } catch {
+      // Keep a partially corrupted session usable; the next turn can still be
+      // appended and the malformed record is ignored.
+    }
+  }
+  return messages;
 }
 
 export function listSessions(): SessionMeta[] {
