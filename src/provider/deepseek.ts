@@ -127,9 +127,31 @@ export class DeepSeekProvider implements Provider {
         }
       }
     }
-    if (toolCallAccum.size > 0) {
-      yield { type: "tool_call", toolCalls: [...toolCallAccum.values()] };
+    // A server is allowed to close the stream without a trailing newline. Parse
+    // that final SSE event too; otherwise the last content/tool fragment is lost.
+    const finalLine = buf.trim();
+    if (finalLine.startsWith("data:")) {
+      const data = finalLine.slice(5).trim();
+      try {
+        const evt = JSON.parse(data) as Record<string, unknown>;
+        const first = (evt.choices as unknown[] | undefined)?.[0] as Record<string, unknown> | undefined;
+        const delta = (first?.delta ?? first?.message ?? {}) as Record<string, unknown>;
+        if (typeof delta.reasoning_content === "string") yield { type: "reasoning", content: delta.reasoning_content };
+        if (typeof delta.content === "string" && delta.content) yield { type: "content", content: delta.content };
+        const finalCalls = delta.tool_calls as Array<{ index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }> | undefined;
+        for (const tc of finalCalls ?? []) {
+          const idx = tc.index ?? 0;
+          const existing = toolCallAccum.get(idx) ?? { id: tc.id ?? `call_${idx}`, type: "function" as const, function: { name: "", arguments: "" } };
+          if (tc.id) existing.id = tc.id;
+          if (tc.function?.name) existing.function.name = tc.function.name;
+          if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
+          toolCallAccum.set(idx, existing);
+        }
+      } catch {
+        // Ignore a malformed trailing event; earlier chunks remain usable.
+      }
     }
+    if (toolCallAccum.size > 0) yield { type: "tool_call", toolCalls: [...toolCallAccum.values()] };
     yield { type: "done" };
   }
 
