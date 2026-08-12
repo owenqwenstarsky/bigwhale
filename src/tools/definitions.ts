@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { execSync, spawn } from "node:child_process";
 import type { ToolSpec, ToolResult } from "./registry.js";
@@ -30,9 +30,11 @@ export function makeReadTool(): ToolSpec {
       try {
         const raw = readFileSync(path, "utf-8");
         const lines = raw.split("\n");
-        const start = offset ? Math.max(0, offset - 1) : 0;
-        const end = limit ? start + limit : undefined;
-        const slice = end !== undefined ? lines.slice(start, end).join("\n") : lines.slice(start).join("\n");
+        // Treat 0 as an explicit value (it means no lines), while keeping the
+        // public offset 1-based. Negative values are clamped to safe bounds.
+        const start = offset === undefined ? 0 : Math.max(0, Math.floor(offset) - 1);
+        const end = limit === undefined ? undefined : start + Math.max(0, Math.floor(limit));
+        const slice = end === undefined ? lines.slice(start).join("\n") : lines.slice(start, end).join("\n");
         const { text, truncated } = truncate(slice);
         return { ok: true, output: text, truncated };
       } catch (e) {
@@ -139,16 +141,41 @@ export function makeBashTool(): ToolSpec {
   };
 }
 
+function globRegex(pattern: string): RegExp {
+  // Match against slash-normalized paths relative to cwd. `**/` also matches
+  // the root, so `**/*.ts` finds both `a.ts` and `src/a.ts`.
+  let source = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "*" && pattern[i + 1] === "*") {
+      i++;
+      if (pattern[i + 1] === "/") { i++; source += "(?:.*/)?"; }
+      else source += ".*";
+    } else if (ch === "*") source += "[^/]*";
+    else if (ch === "?") source += "[^/]";
+    else source += ch.replace(/[.\\+^$(){}|[\\]]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`);
+}
+
+function filesUnder(dir: string, prefix = ""): string[] {
+  const result: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) result.push(...filesUnder(full, rel));
+    else if (entry.isFile()) result.push(rel);
+  }
+  return result;
+}
+
 export function makeGlobTool(): ToolSpec {
   return {
     name: "glob",
     description: "Find files by glob pattern. Args: pattern (e.g. **/*.ts), cwd?",
     parameters: {
       type: "object",
-      properties: {
-        pattern: { type: "string" },
-        cwd: { type: "string" },
-      },
+      properties: { pattern: { type: "string" }, cwd: { type: "string" } },
       required: ["pattern"],
       additionalProperties: false,
     },
@@ -156,13 +183,8 @@ export function makeGlobTool(): ToolSpec {
     execute: async ({ pattern, cwd }: { pattern: string; cwd?: string }): Promise<ToolResult> => {
       try {
         const dir = cwd ?? process.cwd();
-        // use bash glob via find for portability without extra dep
-        const out = execSync(`find ${JSON.stringify(dir)} -type f | head -n 200`, { encoding: "utf-8" });
-        // naive filter — replace with proper glob later
-        const files = out.split("\n").filter(Boolean);
-        const matched = files.filter((f) => f.includes(pattern.replace(/\*\*/g, "").replace(/\*/g, "")) || pattern === "**/*");
-        const text = (matched.length ? matched : files.slice(0, 50)).join("\n");
-        return { ok: true, output: text || "(no files)" };
+        const matches = filesUnder(dir).filter((file) => globRegex(pattern.replaceAll("\\\\", "/")).test(file)).slice(0, 200);
+        return { ok: true, output: matches.length ? matches.join("\n") : "(no files)" };
       } catch (e) {
         return { ok: false, output: "", error: e instanceof Error ? e.message : String(e) };
       }

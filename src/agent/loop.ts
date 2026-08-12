@@ -19,7 +19,7 @@ export interface AgentOptions {
 export async function runAgent(opts: AgentOptions) {
   const cfg = loadConfig();
   const modelInput = opts.model ?? cfg.model;
-  const { full: model } = resolveModel(modelInput);
+  const { full: model } = resolveModel(modelInput, cfg.provider);
   const baseUrl = opts.baseUrl ?? cfg.baseUrl;
   const reasoningEffort = effectiveReasoningEffort(cfg, opts.reasoningEffort);
   const apiKey = getApiKey({ apiKey: opts.apiKey, provider: cfg.provider });

@@ -124,11 +124,13 @@ export const REASONING_EFFORTS: Array<{ id: ReasoningEffort; label: string; desc
   { id: "auto", label: "auto", description: "let the model decide (default)" },
 ];
 
-export function resolveModel(input: string): { alias: ModelAlias; full: string } {
+export function resolveModel(input: string, provider: ProviderId = "deepseek"): { alias: ModelAlias; full: string } {
   const norm = input.trim().toLowerCase();
   const alias = ALIAS_MAP[norm];
-  if (alias) return { alias, full: MODEL_MAP[alias] };
-  // unknown full name — pass through as-is, assume flash alias for thinking default
+  if (alias) {
+    return { alias, full: MODEL_MAP_BY_PROVIDER[provider]?.[alias] ?? MODEL_MAP[alias] };
+  }
+  // Unknown full names are passed through unchanged (custom/router models).
   return { alias: "flash", full: input };
 }
 
